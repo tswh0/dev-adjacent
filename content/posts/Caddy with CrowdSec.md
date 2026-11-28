@@ -19,19 +19,19 @@ slug: caddy-crowdsec
 
 ---
 
-## Step 1: Install Caddy (Beta Version)
+## Step 1: Install Caddy
 
-We need the [beta/testing version of Caddy](https://caddyserver.com/docs/install#debian-ubuntu-raspbian) because the `caddy add-package` command is still experimental in stable releases.
+Install Caddy from the [official stable repository](https://caddyserver.com/docs/install#debian-ubuntu-raspbian):
 
 ```bash
 sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
 
-curl -1sLf 'https://dl.cloudsmith.io/public/caddy/testing/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-testing-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
 
-curl -1sLf 'https://dl.cloudsmith.io/public/caddy/testing/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-testing.list
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
 
-sudo chmod o+r /usr/share/keyrings/caddy-testing-archive-keyring.gpg
-sudo chmod o+r /etc/apt/sources.list.d/caddy-testing.list
+sudo chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+sudo chmod o+r /etc/apt/sources.list.d/caddy-stable.list
 
 sudo apt update
 sudo apt install caddy
@@ -41,7 +41,10 @@ sudo apt install caddy
 
 ## Step 2: Install CrowdSec
 
+Add CrowdSec's official repository and install it:
+
 ```bash
+curl -s https://install.crowdsec.net | sudo sh
 sudo apt install crowdsec
 ```
 
@@ -49,10 +52,10 @@ sudo apt install crowdsec
 
 ## Step 3: Configure CrowdSec for Caddy
 
-Install the Caddy log parser and generate an API key for the bouncer:
+Install the Caddy collection (log parser + HTTP detection scenarios) and generate an API key for the bouncer:
 
 ```bash
-sudo cscli parsers install crowdsecurity/caddy-logs
+sudo cscli collections install crowdsecurity/caddy
 sudo cscli bouncers add caddy
 ```
 
@@ -66,7 +69,9 @@ sudo cscli bouncers add caddy
 sudo caddy add-package github.com/hslatman/caddy-crowdsec-bouncer
 ```
 
-This command downloads and rebuilds Caddy with the CrowdSec bouncer module included.
+This downloads and replaces the Caddy binary with one that includes the CrowdSec bouncer module.
+
+> **Note:** A future `apt upgrade` will overwrite `/usr/bin/caddy` with the stock binary and drop the module. Either divert it with `dpkg-divert` (and update with `sudo caddy upgrade`) or build with `xcaddy`.
 
 ---
 
@@ -81,20 +86,20 @@ sudo nano /etc/caddy/Caddyfile
 Replace the contents with:
 
 ```text
+{
+	crowdsec {
+		api_key YOUR_CROWDSEC_API_KEY
+		api_url http://127.0.0.1:8080/
+		ticker_interval 15s
+	}
+}
+
 (logging) {
 	log {
 		output file /var/log/caddy/access.log {
 			roll_size 10MiB
-			roll_keep 0
+			roll_keep 5
 		}
-	}
-}
-
-{
-	crowdsec {
-		api_key YOUR_CROWDSEC_API_KEY
-		api_url http://localhost:8080/
-		ticker_interval 15s
 	}
 }
 
@@ -102,32 +107,34 @@ example.com {
 	import logging
 	route {
 		crowdsec
+		respond "Hello, World!" 200
 	}
-	respond "Hello, World!" 200
 }
 ```
 
-Replace `YOUR_CROWDSEC_API_KEY` with the key from Step 3, and `example.com` with your actual domain for testing.
+Replace `YOUR_CROWDSEC_API_KEY` with the key from Step 3, and `example.com` with your actual domain for testing. Since the Caddyfile now holds your API key, lock down its permissions:
+
+```bash
+sudo chgrp caddy /etc/caddy/Caddyfile && sudo chmod 640 /etc/caddy/Caddyfile
+```
 
 ---
 
 ## Step 6: Configure CrowdSec to Read Caddy Logs
 
-Edit the CrowdSec acquisition config:
+Create a drop-in acquisition file so package upgrades won't touch it:
 
 ```bash
-sudo nano /etc/crowdsec/acquis.yaml
+sudo nano /etc/crowdsec/acquis.d/caddy.yaml
 ```
 
-Add the following at the end of the file:
+Add:
 
 ```yaml
----
 filenames:
   - /var/log/caddy/access.log
 labels:
   type: caddy
----
 ```
 
 ---
