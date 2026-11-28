@@ -7,8 +7,6 @@ tags:
   - torrent
 slug: torrent-vps
 ---
-# Building a Secure Torrent Setup with Docker, OpenVPN, and a VPS
-
 ## Why You Need This
 
 If you live in Germany, the UK, or other countries with aggressive copyright enforcement, torrenting without protection is a fast track to expensive legal notices. Commercial VPNs often lack port forwarding, share exit nodes with thousands of users, and can leak your IP when they disconnect.
@@ -20,7 +18,7 @@ The solution? Roll your own VPN on a VPS in a privacy-friendly jurisdiction. You
 - A VPS in a copyright-relaxed country (e.g. Romania, Bosnia, Bulgaria, Poland). **Do your own research!**
 - When possible choose one with KVM virtualization, not OpenVZ
 - Basic Linux command line knowledge
-- A Home Server with Docker installed
+- A home server with Docker installed
 
 ## Part 1: VPS Setup with OpenVPN
 
@@ -33,12 +31,13 @@ While WireGuard is faster, OpenVPN works on any VPS type, including budget provi
 SSH into your VPS and run the [automated installer](https://github.com/Nyr/openvpn-install):
 
 ```bash
-wget https://git.io/vpn -O openvpn-install.sh
+wget https://raw.githubusercontent.com/Nyr/openvpn-install/master/openvpn-install.sh -O openvpn-install.sh
 chmod +x openvpn-install.sh
 ./openvpn-install.sh
 ```
 
 The script will:
+
 - Install and configure OpenVPN server
 - Generate certificates and keys
 - Set up firewall rules and routing
@@ -50,64 +49,73 @@ Download or copy the generated `.ovpn` file to your home server.
 
 ### The Docker Compose Configuration
 
-Create `docker-compose.yml`:
+Create `compose.yaml` using [Gluetun](https://github.com/qdm12/gluetun) as the VPN client (actively maintained, OpenVPN 2.6, built-in kill switch firewall):
 
 ```yaml
 services:
-  openvpn:
-    image: dperson/openvpn-client
-    container_name: openvpn
+  gluetun:
+    image: qmcgaw/gluetun
+    container_name: gluetun
     cap_add:
       - NET_ADMIN
     devices:
-      - /dev/net/tun
+      - /dev/net/tun:/dev/net/tun
     volumes:
-      - ./vpn.ovpn:/vpn/vpn.ovpn:ro  # Location of the copied ovpn file
-    command: '-f ""'
+      - ./vpn.ovpn:/gluetun/custom.conf:ro  # Location of the copied ovpn file
+    environment:
+      - VPN_SERVICE_PROVIDER=custom
+      - VPN_TYPE=openvpn
+      - OPENVPN_CUSTOM_CONFIG=/gluetun/custom.conf
+      - FIREWALL_VPN_INPUT_PORTS=51413      # BitTorrent port (through VPN tunnel)
     ports:
-      - 8080:8080      # qBittorrent WebUI
-      - 6881:6881      # BitTorrent port
-      - 6881:6881/udp
+      - 8080:8080                           # qBittorrent WebUI (LAN only)
     restart: unless-stopped
 
   qbittorrent:
-    image: linuxserver/qbittorrent
+    image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
-    network_mode: "service:openvpn"  # Kill switch via network isolation
+    network_mode: "service:gluetun"
     environment:
       - PUID=1000
       - PGID=1000
       - TZ=Europe/Berlin
       - WEBUI_PORT=8080
+      - TORRENTING_PORT=51413
     volumes:
       - ./qbittorrent/config:/config
       - ./downloads:/downloads
     depends_on:
-      - openvpn
+      gluetun:
+        condition: service_healthy
     restart: unless-stopped
 ```
 
+> **Note on ports:** Don't publish the BitTorrent port under `ports:` on your home host — incoming peer traffic arrives through the VPN tunnel (`FIREWALL_VPN_INPUT_PORTS`), not your LAN. Using a high port like `51413` avoids `6881`, which many trackers block.
+
 ### Understanding the Kill Switch
 
-The key line is `network_mode: "service:openvpn"`. This binds qBittorrent to the OpenVPN container's network namespace, meaning:
+`network_mode: "service:gluetun"` shares Gluetun's network namespace with qBittorrent, and Gluetun's built-in firewall drops any traffic that doesn't go through the VPN tunnel:
 
 - qBittorrent can only access the internet through the VPN
-- If OpenVPN fails, qBittorrent loses all network access
+- If the VPN drops, Gluetun's firewall blocks all outbound traffic
 - No traffic can leak to your home IP
+
+For a second layer of protection, bind qBittorrent to `tun0` under **Options → Advanced → Network interface** in the WebUI.
 
 ### Start the Stack
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
-Access qBittorrent at `http://[Home-Server-IP]:8080`
+Access qBittorrent at `http://[Home-Server-IP]:8080`.
 
-The default credentials get created on startup of the qBittorrent container. You can see them in the logs with 
+The initial temporary password is printed in the logs on first startup:
 
 ```bash
 docker logs qbittorrent
 ```
+
 ## Part 3: Verification
 
 ### Check IP Leakage
@@ -136,7 +144,7 @@ From home, test connectivity:
 docker exec qbittorrent curl --max-time 5 ifconfig.me
 ```
 
-This should timeout or fail. If it shows your home IP, the kill switch isn't working properly.
+This should time out or fail. If it shows your home IP, the kill switch isn't working properly.
 
 Restart OpenVPN:
 
@@ -146,7 +154,7 @@ systemctl start openvpn-server@server
 
 ## Part 4: Port Forwarding
 
-Port forwarding is essential for good torrent speeds. Without it, you'll only connect to peers who have forwarded ports. How to open the ports depends on your system and VPS provider. Here some examples:
+Port forwarding is essential for good torrent speeds. Without it, you'll only connect to peers who have forwarded ports. How to open the port depends on your system and VPS provider. Here are some examples using port `51413`:
 
 ### Method 1: Standard iptables (on a KVM VPS)
 
@@ -156,24 +164,21 @@ On your VPS, find your client's VPN IP:
 cat /var/log/openvpn/openvpn-status.log
 ```
 
-Set up forwarding (replace `10.8.0.6` with your client IP and `eth0` with your interface):
+> **Tip:** Pin that VPN IP so it doesn't change on reconnect (e.g. via `ifconfig-pool-persist` in `/etc/openvpn/server/ipp.txt` or a `client-config-dir` `ifconfig-push` entry).
+
+Set up forwarding (replace `10.8.0.6` with your client IP and `eth0` with your public interface — `openvpn-install.sh` already enabled IP forwarding persistently):
 
 ```bash
-# Enable IP forwarding
-echo 1 > /proc/sys/net/ipv4/ip_forward
-
-# Forward port 6881
-iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 6881 -j DNAT --to-destination 10.8.0.6:6881
-iptables -t nat -A PREROUTING -i eth0 -p udp --dport 6881 -j DNAT --to-destination 10.8.0.6:6881
+# Forward port 51413
+iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 51413 -j DNAT --to-destination 10.8.0.6:51413
+iptables -t nat -A PREROUTING -i eth0 -p udp --dport 51413 -j DNAT --to-destination 10.8.0.6:51413
 
 # Allow forwarding
-iptables -A FORWARD -i eth0 -o tun0 -p tcp --dport 6881 -j ACCEPT
-iptables -A FORWARD -i eth0 -o tun0 -p udp --dport 6881 -j ACCEPT
-
-# Save rules
-apt install iptables-persistent
-netfilter-persistent save
+iptables -A FORWARD -i eth0 -o tun0 -p tcp --dport 51413 -j ACCEPT
+iptables -A FORWARD -i eth0 -o tun0 -p udp --dport 51413 -j ACCEPT
 ```
+
+To persist these rules across reboots, add them to `/etc/systemd/system/openvpn-iptables.service` (created by `openvpn-install.sh`) rather than installing `iptables-persistent`, which can conflict with it.
 
 ### Method 2: SOCAT (OpenVZ VPS)
 
@@ -185,32 +190,32 @@ apt install socat
 
 Create systemd services for TCP and UDP:
 
-**TCP:** `/etc/systemd/system/port-forward-6881-tcp.service`
+**TCP:** `/etc/systemd/system/port-forward-51413-tcp.service`
 
 ```ini
 [Unit]
-Description=Port Forward 6881 TCP
+Description=Port Forward 51413 TCP
 After=network.target openvpn-server@server.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/socat TCP-LISTEN:6881,fork,reuseaddr TCP:10.8.0.6:6881
+ExecStart=/usr/bin/socat TCP-LISTEN:51413,fork,reuseaddr TCP:10.8.0.6:51413
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-**UDP:** `/etc/systemd/system/port-forward-6881-udp.service`
+**UDP:** `/etc/systemd/system/port-forward-51413-udp.service`
 
 ```ini
 [Unit]
-Description=Port Forward 6881 UDP
+Description=Port Forward 51413 UDP
 After=network.target openvpn-server@server.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/socat UDP-LISTEN:6881,fork,reuseaddr UDP:10.8.0.6:6881
+ExecStart=/usr/bin/socat UDP-LISTEN:51413,fork,reuseaddr UDP:10.8.0.6:51413
 Restart=always
 
 [Install]
@@ -221,7 +226,7 @@ Enable and start:
 
 ```bash
 systemctl daemon-reload
-systemctl enable --now port-forward-6881-tcp port-forward-6881-udp
+systemctl enable --now port-forward-51413-tcp port-forward-51413-udp
 ```
 
 ### Test Port Forwarding
@@ -230,7 +235,7 @@ Check if the port is accessible from the internet:
 
 ```bash
 # From another machine
-nc -zv YOUR_VPS_IP 6881
+nc -zv YOUR_VPS_IP 51413
 ```
 
 Or use an online port checker: https://www.yougetsignal.com/tools/open-ports/
@@ -242,13 +247,13 @@ To avoid connecting to peers in copyright-aggressive countries, use IP blocklist
 ### Download Country IP Ranges
 
 ```bash
-mkdir ~/blocklists && cd ~/blocklists
+mkdir -p ~/blocklists && cd ~/blocklists
 
-# Download German for example
+# Download Germany for example
 wget https://www.ipdeny.com/ipblocks/data/countries/de.zone
-wget https://www.ipdeny.com/ipblocks/data/countries/[other country-code].zone
+wget https://www.ipdeny.com/ipblocks/data/countries/[other-country-code].zone
 
-cat de.zone [other country-code].zone > blocked-countries.txt
+cat de.zone [other-country-code].zone > blocked-countries.txt
 ```
 
 ### Convert to P2P Format
@@ -261,17 +266,15 @@ import ipaddress
 
 with open('blocklist.p2p', 'w') as out:
     out.write("# Blocked Countries\n")
-    
+
     with open('blocked-countries.txt', 'r') as inp:
         for line in inp:
             line = line.strip()
             if not line:
                 continue
-            
+
             network = ipaddress.ip_network(line)
-            start = str(network.network_address)
-            end = str(network.broadcast_address)
-            out.write(f"Blocked:{start}-{end}\n")
+            out.write(f"Blocked:{network.network_address}-{network.broadcast_address}\n")
 
 print("Blocklist created!")
 ```
@@ -279,41 +282,19 @@ print("Blocklist created!")
 Run it:
 
 ```bash
-chmod +x convert-to-p2p.py
 python3 convert-to-p2p.py
-```
-
-Alternatively you can do the same a bash script:
-
-```bash
-#!/bin/bash
-# convert-to-p2p.sh
-
-INPUT="blocked-countries.txt"
-OUTPUT="blocklist.p2p"
-
-echo "# Blocked Countries: DE, BA" > $OUTPUT
-
-while IFS= read -r cidr; do
-    # Convert CIDR to range (you need ipcalc)
-    apt install ipcalc -y
-    RANGE=$(ipcalc -r $cidr | grep -oP '(?<=HostMin:   ).*(?=   HostMax:)|(?<=HostMax:   ).*')
-    START=$(echo $RANGE | awk '{print $1}')
-    END=$(echo $RANGE | awk '{print $2}')
-    
-    echo "Blocked:$START-$END" >> $OUTPUT
-done < $INPUT
-
-echo "Done! Output: $OUTPUT"
 ```
 
 ### Add to qBittorrent
 
+Copy the generated file into your bind-mounted qBittorrent config directory:
+
 ```bash
-docker cp blocklist.p2p qbittorrent:/config/
+cp blocklist.p2p /path/to/qbittorrent/config/blocklist.p2p
 ```
 
 In qBittorrent WebUI:
+
 1. Options → Connection
 2. Enable "IP Filtering"
 3. Set path to `/config/blocklist.p2p`
@@ -330,7 +311,7 @@ cd /path/to/blocklists
 wget -q https://www.ipdeny.com/ipblocks/data/countries/de.zone -O de.zone
 cat de.zone > blocked-countries.txt
 python3 convert-to-p2p.py
-docker cp blocklist.p2p qbittorrent:/config/
+cp blocklist.p2p /path/to/qbittorrent/config/blocklist.p2p
 docker restart qbittorrent
 
 echo "Blocklist updated: $(date)"
@@ -348,8 +329,8 @@ crontab -e
 ### Torrents Won't Start
 
 ```bash
-# Check OpenVPN connection
-docker logs openvpn
+# Check Gluetun / OpenVPN connection
+docker logs gluetun
 
 # Test internet connectivity
 docker exec qbittorrent ping -c 4 8.8.8.8
@@ -357,7 +338,7 @@ docker exec qbittorrent ping -c 4 8.8.8.8
 
 ### Poor Download Speeds
 
-- Verify port 6881 is forwarded and open
+- Verify port `51413` is forwarded and open
 - Check VPS bandwidth limits
 - Ensure you're using a geographically reasonable VPS location
 
