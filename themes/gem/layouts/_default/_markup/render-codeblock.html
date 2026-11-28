@@ -1,0 +1,10 @@
+{{- $lang := .Type | default "" -}}
+{{- $label := cond (ne $lang "") (upper $lang) "CODE" -}}
+{{- $result := transform.HighlightCodeBlock . -}}
+<div class="code-block">
+  <div class="code-head">
+    <span class="code-lang">{{ $label }}</span>
+    <button type="button" class="gem-btn code-copy" data-copy aria-label="Copy code">Copy</button>
+  </div>
+  {{ $result.Wrapped }}
+</div>

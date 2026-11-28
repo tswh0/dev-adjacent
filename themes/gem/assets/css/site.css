@@ -68,21 +68,73 @@ body { margin: 0; }
 
 .doc pre {
   margin: 0 0 16px;
-  padding: 8px;
+  padding: 12px;
   background: #000;
   color: #fff;
   border: 1px solid #000;
   overflow-x: auto;
   white-space: pre;
-  line-height: 20px;
+  line-height: 22px;
 }
 
 .doc pre code { background: none; color: inherit; padding: 0; }
 
+.code-block {
+  margin: 0 0 16px;
+  border: 1px solid #000;
+  background: #000;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 2px 8px;
+  background: var(--gem-face);
+  color: #000;
+  border-bottom: 1px solid #000;
+}
+
+.gem--3d .code-head {
+  box-shadow: inset 0 1px 0 var(--gem-bevel-light);
+}
+
+.code-lang {
+  font-size: 16px;
+  line-height: 16px;
+  text-transform: uppercase;
+}
+
+.code-copy {
+  min-width: 56px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0 6px;
+}
+
+.code-copy.is-copied,
+.gem--3d .code-copy.is-copied {
+  background: #000;
+  color: #fff;
+  box-shadow: none;
+}
+
+.code-block .highlight { margin: 0; }
+.code-block pre { margin: 0; border: 0; }
+
+.chroma { background: #000; color: #fff; }
+.chroma .c, .chroma .ch, .chroma .cm, .chroma .cp, .chroma .cpf, .chroma .c1, .chroma .cs { color: #929292; }
+.chroma .k, .chroma .kc, .chroma .kd, .chroma .kn, .chroma .kp, .chroma .kr, .chroma .kt, .chroma .nb, .chroma .bp, .chroma .nt { color: #00ffff; }
+.chroma .s, .chroma .sa, .chroma .sb, .chroma .sc, .chroma .dl, .chroma .sd, .chroma .s2, .chroma .sh, .chroma .si, .chroma .sx, .chroma .sr, .chroma .s1, .chroma .ss, .chroma .gi { color: #00ff00; }
+.chroma .se, .chroma .m, .chroma .mb, .chroma .mf, .chroma .mh, .chroma .mi, .chroma .il, .chroma .mo, .chroma .nf, .chroma .fm, .chroma .nc, .chroma .na, .chroma .nv, .chroma .vc, .chroma .vg, .chroma .vi, .chroma .vm { color: #ffff00; }
+.chroma .o, .chroma .ow { color: #db6d00; }
+.chroma .err, .chroma .gd { color: #ff0000; }
+
 .doc p code, .doc li code, .doc td code {
   background: #000;
   color: #fff;
-  padding: 0 8px;
+  padding: 0 4px;
 }
 
 .doc blockquote {
@@ -252,6 +304,7 @@ a.gem-btn { text-decoration: none; }
   .gem-dropdown button { height: 32px; }
   .tag { line-height: 24px; }
   .gem-btn { height: 32px; }
+  .code-copy { height: 28px; min-height: 28px; }
   .side-list a { display: flex; align-items: center; min-height: 32px; }
   .gem-check-row { min-height: 32px; }
   .gem-check-row label { display: flex; align-items: center; min-height: 32px; }

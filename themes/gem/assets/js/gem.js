@@ -51,3 +51,31 @@ themeToggles.forEach(button => button.addEventListener('click', event => {
   setTos4(!document.body.classList.contains('gem--3d'));
   closeMenus(true);
 }));
+
+document.querySelectorAll('[data-copy]').forEach(button => {
+  let timer = null;
+  button.addEventListener('click', async () => {
+    const code = button.closest('.code-block')?.querySelector('code');
+    if (!code) return;
+    const text = code.innerText.replace(/\n$/, '');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    button.textContent = 'Copied';
+    button.classList.add('is-copied');
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      button.textContent = 'Copy';
+      button.classList.remove('is-copied');
+    }, 1500);
+  });
+});
