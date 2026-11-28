@@ -11,8 +11,8 @@ In this guide, I'll walk you through setting up a Borg backup server using Docke
 
 ## Prerequisites
 
-- A backup-server
-- The to be backed up client machine with SSH access
+- A backup server
+- A client machine to back up, with SSH access
 - Basic understanding of Linux commands
 - [Docker and Docker Compose](https://docs.docker.com/engine/install/) installed on the server
 
@@ -20,12 +20,12 @@ In this guide, I'll walk you through setting up a Borg backup server using Docke
 
 ### 1. Creating the Borg Server Docker Container
 
-First, create a directory and compose file for the Borg Server configuration:
+First, create a directory and compose file for the Borg server configuration:
 
 ```bash
-mkdir -p /docker/borg-server 
+mkdir -p /docker/borg-server
 cd /docker/borg-server
-nano docker-compose.yaml
+nano compose.yaml
 ```
 
 Add the following configuration to your `compose.yaml`:
@@ -36,10 +36,10 @@ services:
     image: horaceworblehat/borg-server
     restart: unless-stopped
     environment:
-      BORG_UID: "1000" #change depending to your needs
+      BORG_UID: "1000" # adjust to match your host user
       BORG_GID: "1000"
     volumes:
-      - ./Backups:/home/borg/backups #change this to your backup location
+      - ./Backups:/home/borg/backups # change this to your backup location
       - ./server_keys:/var/lib/docker-borg
       - ./authorized_keys:/home/borg/.ssh/authorized_keys
     ports:
@@ -48,23 +48,23 @@ services:
 
 ### 2. Setting Up SSH Authentication
 
-Before starting the container, you need to set up SSH authentication:
+Create the `authorized_keys` file before starting the container (otherwise Docker will create a directory in its place).
 
-1. On your **client** machine, get your public SSH key:
-   ```bash
-   cat ~/.ssh/id_rsa.pub
-   ```
-If you don't have a SSH key you can create one with ```ssh-keygen```
+On your **client** machine, grab your public SSH key (or generate one with `ssh-keygen -t ed25519` if you don't have one yet):
 
-2. On the **server**, create the authorized_keys file:
-   ```bash
-   nano /docker/borg-server/authorized_keys
-   ```
-   Paste your client's public SSH key into this file.
+```bash
+cat ~/.ssh/id_ed25519.pub
+```
+
+On the **server**, create `authorized_keys` and paste your client's public key into it:
+
+```bash
+nano /docker/borg-server/authorized_keys
+```
 
 ### 3. Testing the Connection
 
-Start the container with ```docker-compose up -d``` and test the SSH connection:
+Start the container with `docker compose up -d` and test the SSH connection:
 
 ```bash
 ssh borg@[SERVER_ADDRESS] -p 8022
@@ -74,16 +74,15 @@ ssh borg@[SERVER_ADDRESS] -p 8022
 
 ### 1. Installing Required Software
 
-Install [Borg](https://www.borgbackup.org/) and [Borgmatic](https://torsion.org/borgmatic/how-to/set-up-backups/) on your client machine:
+Install [Borg](https://www.borgbackup.org/) and [Borgmatic](https://torsion.org/borgmatic/docs/how-to/set-up-backups/) on your client machine:
 
 ```bash
-apt update && apt upgrade -y
-apt install -y borgbackup
-apt install pipx -y
+apt update && apt install -y borgbackup pipx
 pipx install borgmatic
+pipx ensurepath
 ```
 
-Verify the installation:
+Open a new shell (or run `export PATH="$HOME/.local/bin:$PATH"`) and verify the installation:
 
 ```bash
 borg -V
@@ -95,7 +94,7 @@ borgmatic --version
 Generate and edit the Borgmatic configuration:
 
 ```bash
-borgmatic config generate &&
+borgmatic config generate
 nano /etc/borgmatic/config.yaml
 ```
 
@@ -112,12 +111,19 @@ exclude_caches: true
 keep_exclude_tags: false
 exclude_if_present:
     - .nobackup
-encryption_passphrase: [YOUR_SECURE_PASSPHRASE] #generate long passphrase
+encryption_passphrase: "[YOUR_SECURE_PASSPHRASE]" # generate a long passphrase
 checkpoint_interval: 300
 archive_name_format: "[HOSTNAME]-{now:%Y%m%d_%H%M}"
+keep_daily: 7
 keep_weekly: 2
 keep_monthly: 3
-# i'm using apprise as notifications, you can setup others as decriped here or leave it out  https://torsion.org/borgmatic/docs/how-to/monitor-your-backups/
+# I'm using Apprise for notifications; see https://torsion.org/borgmatic/docs/how-to/monitor-your-backups/
+```
+
+Lock down the config file since it holds your encryption passphrase:
+
+```bash
+chmod 600 /etc/borgmatic/config.yaml
 ```
 
 ### 3. Initializing the Repository
@@ -126,26 +132,25 @@ Validate your configuration and initialize the repository:
 
 ```bash
 borgmatic config validate
-borgmatic -v2 init -e repokey
+borgmatic -v 2 repo-create -e repokey
 ```
 
 ### 4. Backing Up the Repository Key
 
-Export and save your repository key:
+Export and save your repository key directly from the client:
 
 ```bash
-ssh borg@[SERVER_ADDRESS] -p 8022
-borg key export /home/borg/backups/[HOSTNAME]
+borgmatic key export --paper
 ```
 
->**Important**: Store this key securely! You will need it for disaster recovery. You will also need your encryption_passphrase set in the config.yaml to access the backups. **SAVE BOTH**
-> {.warning }
+> **Important:** Store this key securely! You will need both this key and the `encryption_passphrase` from `config.yaml` for disaster recovery. **SAVE BOTH.**
+
 ### 5. Testing Your Setup
 
 Perform a dry run to verify your configuration:
 
 ```bash
-borgmatic -v2 --dry-run
+borgmatic -v 2 --dry-run
 ```
 
 ## Part 3: Cron Automation
@@ -163,9 +168,7 @@ Add the following content:
 ```bash
 #!/bin/bash
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/root/.local/bin
-borgmatic \
-    prune create check compact \
-    --stats
+borgmatic create --stats prune compact check
 ```
 
 Make the script executable:
@@ -184,7 +187,7 @@ crontab -e
 
 Add this line to run the backup daily at 4:30 AM:
 
-```
+```text
 30 4 * * * /etc/borgmatic/borg.sh
 ```
 
